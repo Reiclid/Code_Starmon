@@ -1,4 +1,6 @@
-﻿import torch
+﻿# core/brain.py
+
+import torch
 from configs.neuron_types import NEURON_TYPES, DT
 
 class BrainCore:

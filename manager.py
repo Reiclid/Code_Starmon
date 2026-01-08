@@ -1,6 +1,11 @@
-﻿import torch
+﻿# manager.py
+
+import torch
 import time
+import os
+import sys
 from core.brain import BrainCore
+
 
 from modules.base_module import BaseModule
 
@@ -18,7 +23,7 @@ class DebugGrafics:
             print("----------------------------")
             print(row)
 
-class CortexBuilder:
+class CortexManager:
     def __init__(self):
         self.modules = []
         self.total_neurons_used = 0
@@ -60,13 +65,41 @@ class CortexBuilder:
 
         self.input_buffer = torch.zeros(total_size, device=self.device)
 
+    def _display_dashboard(self, step, ips, num_fired, total_neurons):
+        """
+        Малює красиву статистику в консолі.
+        """
+        # Відсоток активних нейронів
+        act_pct = (num_fired / total_neurons) * 100
+        
+        # Малюємо ASCII бар активності
+        bar_len = 30
+        filled_len = int(bar_len * act_pct / 100 * 5) # *5 для масштабу, щоб було видно дрібну активність
+        if filled_len > bar_len: filled_len = bar_len
+        bar = "█" * filled_len + "░" * (bar_len - filled_len)
+        
+        # Очищення екрану (працює на Windows 'cls' і Unix 'clear')
+        # Щоб не миготіло надто сильно, можна виводити рідше, або використовувати курсор
+        # Але для простоти поки що просто друкуємо поверх
+        os.system('cls' if os.name == 'nt' else 'clear')
+        
+        print(f"--- 🧠 ASTRIMON BRAIN MONITOR [Step: {step}] ---")
+        print(f"🚀 Speed:      {ips:.1f} IPS (Iter/Sec)")
+        print(f"⚡ Activity:   {num_fired} spikes ({act_pct:.2f}%)")
+        print(f"📊 Load:       [{bar}]")
+        print(f"🌡️  Device:     {self.device}")
+        print("-" * 40)
+        print("Натисни Ctrl+C для зупинки")
+
     def run(self, steps=1000):
         # General cycle symulation
         if self.brain is None:
             raise Exception("Мозок не побудовано! Викличте build_brain()")
 
         print("🚀 Запуск симуляції...")
-        start_time = time.time()
+        last_time = time.time()
+        step_counter = 0
+        ips = 0
 
         for step in range(steps):
             # Reset input buffer 
@@ -86,12 +119,26 @@ class CortexBuilder:
             # Pass all it flow in brain
             fired_mask = self.brain.step(self.input_buffer)
 
+            # print(f"Активних нейронів - {fired_mask.__len__}")
+
             # Reaction (MOTOR OUTPUT)
             for module in self.modules:
                 if not module.is_input:
                     idx_start, idx_end = module.neuron_range
                     module.process_output(fired_mask[idx_start:idx_end])
         
-        end_time = time.time
-        print(f"🏁 Завершено. {steps} кроків за {end_time - start_time:.4f} сек.")
+            # --- СТАТИСТИКА ---
+            step_counter += 1
+            curr_time = time.time()
+            if curr_time - last_time >= 0.5: # Оновлюємо кожні 0.5 сек
+                ips = step_counter / (curr_time - last_time)
+                step_counter = 0
+                last_time = curr_time
+                
+                # Рахуємо, скільки нейронів стрільнуло
+                num_fired = fired_mask.sum().item()
+                self._display_dashboard(step, ips, num_fired, self.brain.N)
+
+        end_time = time.time()
+        print(f"🏁 Завершено.")
 
