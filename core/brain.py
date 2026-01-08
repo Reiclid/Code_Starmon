@@ -3,6 +3,7 @@
 import torch
 import math
 from configs.neuron_types import NEURON_TYPES, DT, CONN_RULES, BRAIN_SPACE_DIM
+from core.plasticity import apply_stdp_rule
 
 class BrainCore:
     def __init__(self, total_neurons, device="cuda"):
@@ -19,6 +20,12 @@ class BrainCore:
         # (Bufer) What neurons is active is now - bool
         self.fired = torch.zeros(self.N, device=self.device, dtype=torch.bool)
 
+        # trace activity
+        self.trace = torch.zeros(self.N, device=self.device, dtype=torch.float32)
+
+        # level dopamine
+        self.dopamine = 0.5
+
         # Neirons Configs (a, b, c, d) - vectors
         # First it's default values - RS type neirons
         self.a = torch.ones(self.N, device=self.device) * NEURON_TYPES["RS"]["a"]
@@ -32,6 +39,9 @@ class BrainCore:
         # Save type neurons (0 - Global, 1 - Local) for logic
         # Default all 0
         self.neuron_types_indices = torch.zeros(self.N, device=self.device, dtype=torch.long)
+
+        # hormones
+        self.hormones = {'dopamine': 0.1, 'adrenaline': 0.0, 'serotonin': 0.0}
 
         # Matrix Weights (Sinaps)
         # It's SPARSE metod, default is null
@@ -55,6 +65,11 @@ class BrainCore:
         self.c[idx] = params["c"]
         self.d[idx] = params["d"]
 
+    def update_hormones(self, hormones_dict):
+        self.hormones = hormones_dict
+
+        self.dopamine = hormones_dict['dopamine']
+
     def step(self, external_current: torch.Tensor | None = None) -> torch.BoolTensor:
         # General cycle phisics (1 tick time)
         # external_current: tensor [N], input flow from sensors
@@ -63,6 +78,11 @@ class BrainCore:
             I = torch.zeros(self.N, device=self.device)
         else:
             I = external_current
+    
+        adr_factor = 1.0 + (self.hormones['adrenaline'] * 1.0)
+        I = I * adr_factor
+
+        inhibition = self.hormones['serotonin'] * 5.0
 
         # INPUT SYNAPTIC FLOW
         # Multiply matriz weight on vector
@@ -72,7 +92,7 @@ class BrainCore:
             synaptic_current = torch.sparse.mm(self.weights, self.fired.float().unsqueeze(1)).squeeze()
 
             # Sum flow = outside (sensors) + synaptic (neighbors) + noise
-            total_I = I + synaptic_current
+            total_I = I + synaptic_current - inhibition
         else:
             total_I = I
         
@@ -105,6 +125,13 @@ class BrainCore:
         self.v = v
         self.u = u
         self.fired = fired_now
+
+        # trace fades over time
+        self.trace *= 0.95
+        # if neuron spike trace is 1.0
+        self.trace[fired_now] = 1.0
+
+        apply_stdp_rule(self, learning_rate=0.05, dopamine=self.dopamine)
 
         return fired_now
 
@@ -140,14 +167,11 @@ class BrainCore:
         # weight (positive)
         all_values.append(torch.full((n_global_conns,), rule_g["weight"], device=self.device))
 
-
         # Generation local connectors
         rule_l = CONN_RULES["LOCAL_INTERNEURON"]
-        radius_sq = rule_l["radius"] ** 2
 
         print(f"   -> Розрахунок дистанцій для локальних зв'язків (це може зайняти час)...")
 
-        
 
         # Batch locals conctors 
 
@@ -187,7 +211,7 @@ class BrainCore:
                 w_val *= -1.0
 
             all_values.append(torch.full((len(rows),), w_val, device=self.device))
-
+                     
         # put everything together
         total_src = torch.cat(all_sources)
         total_tgt = torch.cat(all_targets)
@@ -197,8 +221,20 @@ class BrainCore:
 
         self.weights = torch.sparse_coo_tensor(
             indices, total_val, (self.N, self.N), device=self.device
-        )
+        ).coalesce()
         print(f"✅ Просторова структура готова. Всього синапсів: {len(total_val)}")
 
-    def get_state():
-        pass
+        values = self.weights.values()
+
+        max_allowed = rule_g["weight"]
+        min_allowed = -1.0 * rule_l["weight"]
+
+        values.clamp_(min=min_allowed, max=max_allowed)
+
+        print("Unique weights:", torch.unique(values))
+        print("Max weight:", values.max())
+
+    def get_max_weight(self):
+        if self.weights is None: return 0.0
+        # .values() повертає всі ваги, .max() бере найбільшу
+        return self.weights.values().max().item()

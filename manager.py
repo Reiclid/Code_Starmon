@@ -5,23 +5,10 @@ import time
 import os
 import sys
 from core.brain import BrainCore
-
+from core.endocrine import EndocrineSystem
 
 from modules.base_module import BaseModule
 
-class DebugGrafics:
-    def __init__(self):
-        self.rows = []
-        pass
-        
-    def addDebug(self, text):
-        self.rows.append(text)
-
-    def writeAll(self):
-        for row in self.rows:
-            print("\n")
-            print("----------------------------")
-            print(row)
 
 class CortexManager:
     def __init__(self):
@@ -30,6 +17,8 @@ class CortexManager:
         self.brain = None
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         
+        self.endocrine = EndocrineSystem()
+
         # Buffer input flow (sum all sensors)
         self.input_buffer = None
 
@@ -66,7 +55,7 @@ class CortexManager:
         self.brain.init_spatial_connectivity()
         self.input_buffer = torch.zeros(total_size, device=self.device)
 
-    def _display_dashboard(self, step, ips, num_fired, total_neurons):
+    def _display_dashboard(self, step, ips, num_fired, total_neurons, max_weight):
         """
         Малює красиву статистику в консолі.
         """
@@ -78,6 +67,11 @@ class CortexManager:
         filled_len = int(bar_len * act_pct / 100 * 5) # *5 для масштабу, щоб було видно дрібну активність
         if filled_len > bar_len: filled_len = bar_len
         bar = "█" * filled_len + "░" * (bar_len - filled_len)
+
+        hormones = self.brain.hormones
+        def draw_h_bar(val):
+            bars = int(val * 10)
+            return "█" * bars + "░" * (10 - bars)
         
         # Очищення екрану (працює на Windows 'cls' і Unix 'clear')
         # Щоб не миготіло надто сильно, можна виводити рідше, або використовувати курсор
@@ -85,10 +79,13 @@ class CortexManager:
         os.system('cls' if os.name == 'nt' else 'clear')
         
         print(f"--- 🧠 ASTRIMON BRAIN MONITOR [Step: {step}] ---")
-        print(f"🚀 Speed:      {ips:.1f} IPS (Iter/Sec)")
-        print(f"⚡ Activity:   {num_fired} spikes ({act_pct:.2f}%)")
-        print(f"📊 Load:       [{bar}]")
-        print(f"🌡️  Device:     {self.device}")
+        print(f"🚀 Speed:      {ips:.1f} IPS")
+        print(f"⚡ Activity:   {num_fired} ({act_pct:.2f}%)")
+        print(f"🏋️ Max Weight: {max_weight:.4f}")
+        print("-" * 20)
+        print(f"🍭 Dopamine:   [{draw_h_bar(hormones['dopamine'])}] {hormones['dopamine']:.2f}")
+        print(f"🔥 Adrenaline: [{draw_h_bar(hormones['adrenaline'])}] {hormones['adrenaline']:.2f}")
+        print(f"💊 Serotonin:  [{draw_h_bar(hormones['serotonin'])}] {hormones['serotonin']:.2f}")
         print("-" * 40)
         print("Натисни Ctrl+C для зупинки")
 
@@ -119,8 +116,12 @@ class CortexManager:
             # BRAIN STEP
             # Pass all it flow in brain
             fired_mask = self.brain.step(self.input_buffer)
+            num_fired = fired_mask.sum().item()
 
-            # print(f"Активних нейронів - {fired_mask.__len__}")
+            # hormones update
+            current_hormones = self.endocrine.update(num_fired, self.brain.N)
+
+            self.brain.update_hormones(current_hormones)
 
             # Reaction (MOTOR OUTPUT)
             for module in self.modules:
@@ -138,8 +139,9 @@ class CortexManager:
                 
                 # Рахуємо, скільки нейронів стрільнуло
                 num_fired = fired_mask.sum().item()
-                self._display_dashboard(step, ips, num_fired, self.brain.N)
 
-        end_time = time.time()
+                max_w = self.brain.get_max_weight()
+                self._display_dashboard(step, ips, num_fired, self.brain.N, max_w)
+
         print(f"🏁 Завершено.")
 

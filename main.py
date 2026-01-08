@@ -8,7 +8,7 @@ def main():
 
     # create module
     # create noise for 100 neurons
-    noise_sense = NoiseGenerator(name="RandomThoughts", neurons_count=100, intensity=300.0)
+    noise_sense = NoiseGenerator(name="RandomThoughts", neurons_count=100, intensity=200.0)
 
     # Add module in system
     manager.add_module(noise_sense)
@@ -19,7 +19,7 @@ def main():
 
     # Start
     try:
-        manager.run(steps=5000)
+        manager.run(steps=100000)
     except KeyboardInterrupt:
         print("Зупинено користувачем.")
 
