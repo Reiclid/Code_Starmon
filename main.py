@@ -8,7 +8,7 @@ def main():
 
     # create module
     # create noise for 100 neurons
-    noise_sense = NoiseGenerator(name="RandomThoughts", neurons_count=100, intensity=25.0)
+    noise_sense = NoiseGenerator(name="RandomThoughts", neurons_count=100, intensity=300.0)
 
     # Add module in system
     manager.add_module(noise_sense)

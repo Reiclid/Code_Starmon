@@ -63,6 +63,7 @@ class CortexManager:
         
         self.brain = BrainCore(total_size, device=self.device)
 
+        self.brain.init_spatial_connectivity()
         self.input_buffer = torch.zeros(total_size, device=self.device)
 
     def _display_dashboard(self, step, ips, num_fired, total_neurons):
@@ -130,7 +131,7 @@ class CortexManager:
             # --- СТАТИСТИКА ---
             step_counter += 1
             curr_time = time.time()
-            if curr_time - last_time >= 0.5: # Оновлюємо кожні 0.5 сек
+            if curr_time - last_time >= 0.1: # Оновлюємо кожні 0.5 сек
                 ips = step_counter / (curr_time - last_time)
                 step_counter = 0
                 last_time = curr_time

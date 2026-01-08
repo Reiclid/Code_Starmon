@@ -1,7 +1,8 @@
 ﻿# core/brain.py
 
 import torch
-from configs.neuron_types import NEURON_TYPES, DT
+import math
+from configs.neuron_types import NEURON_TYPES, DT, CONN_RULES, BRAIN_SPACE_DIM
 
 class BrainCore:
     def __init__(self, total_neurons, device="cuda"):
@@ -25,6 +26,13 @@ class BrainCore:
         self.c = torch.ones(self.N, device=self.device) * NEURON_TYPES["RS"]["c"]
         self.d = torch.ones(self.N, device=self.device) * NEURON_TYPES["RS"]["d"]
         
+        # coordinate neurons (x, y, z) in cube [0, 1]
+        self.pos = torch.rand((self.N, 3), device=self.device) * BRAIN_SPACE_DIM
+
+        # Save type neurons (0 - Global, 1 - Local) for logic
+        # Default all 0
+        self.neuron_types_indices = torch.zeros(self.N, device=self.device, dtype=torch.long)
+
         # Matrix Weights (Sinaps)
         # It's SPARSE metod, default is null
         self.weights = torch.sparse_coo_tensor(
@@ -60,11 +68,14 @@ class BrainCore:
         # Multiply matriz weight on vector
         # fired -> float (1.0, 0.0)
         # Result [N] - how many flow came to each neurons from neighbors
-        synaptic_current = torch.sparse.mm(self.weights, self.fired.float().unsqueeze(1)).squeeze()
+        if self.weights is not None:
+            synaptic_current = torch.sparse.mm(self.weights, self.fired.float().unsqueeze(1)).squeeze()
 
-        # Sum flow = outside (sensors) + synaptic (neighbors) + noise
-        total_I = I + synaptic_current
-
+            # Sum flow = outside (sensors) + synaptic (neighbors) + noise
+            total_I = I + synaptic_current
+        else:
+            total_I = I
+        
         # Jizhakevich equation
         # v' = 0.04v^2 + 5v + 140 - u + I
         # u' = a(bv - u)
@@ -96,6 +107,98 @@ class BrainCore:
         self.fired = fired_now
 
         return fired_now
+
+    def init_spatial_connectivity(self):
+        # Generate conectors base on types neurons and his distance
+
+        print(f"📐 Розрахунок просторових зв'язків для {self.N} нейронів...")
+
+        # List for build sparse matrix
+        all_sources = []
+        all_targets = []
+        all_values = []
+
+        # get mask for types neurons
+        split_idx = int(self.N * CONN_RULES["GLOBAL_PYRAMIDAL"]["ratio"])
+
+        # Indexes neurons
+        global_indices = torch.arange(0, split_idx, device=self.device)
+        local_indices = torch.arange(split_idx, self.N, device=self.device)
+
+        # Generation Global conectors
+        rule_g = CONN_RULES["GLOBAL_PYRAMIDAL"]
+
+        n_global_conns = int(len(global_indices) * self.N * rule_g["probability"])
+        print(f"   -> Створення {n_global_conns} глобальних зв'язків...")
+
+        src_g = global_indices[torch.randint(0, len(global_indices), (n_global_conns,), device=self.device)]
+        tgt_g = torch.randint(0, self.N, (n_global_conns,), device=self.device)
+
+        all_sources.append(src_g)
+        all_targets.append(tgt_g)
+
+        # weight (positive)
+        all_values.append(torch.full((n_global_conns,), rule_g["weight"], device=self.device))
+
+
+        # Generation local connectors
+        rule_l = CONN_RULES["LOCAL_INTERNEURON"]
+        radius_sq = rule_l["radius"] ** 2
+
+        print(f"   -> Розрахунок дистанцій для локальних зв'язків (це може зайняти час)...")
+
+        
+
+        # Batch locals conctors 
+
+        local_batch_size = 1000
+
+        for i in range(0, len(local_indices), local_batch_size):
+            # get batch locals neurons
+            batch_src_indices = local_indices[i : i + local_batch_size]
+            batch_pos = self.pos[batch_src_indices] # [batch, 3]
+
+            # Calculate distance to ALL neurons in brain
+            # dist = sqrt((x1-x2)^2 + ...)
+            # cdist return matrix [batch_size, N]
+
+            dists = torch.cdist(batch_pos, self.pos)
+
+            # create mask who in radius
+            within_radius = (dists < rule_l["radius"])
+
+            # add randomed (probability)
+            # connector create if in radius and get chance
+            chance_mask = torch.rand_like(dists) < rule_l["probability"]
+            final_mask = within_radius & chance_mask
+
+            # get indexes (row - it's index inside batch, col - it's global index target) 
+            rows, cols = torch.nonzero(final_mask, as_tuple=True)
+
+            # translate rows back in global indexes 
+            global_src = batch_src_indices[rows]
+
+            all_sources.append(global_src)
+            all_targets.append(cols)
+
+            # weight 
+            w_val = rule_l["weight"]
+            if not rule_l["excitatory"]:
+                w_val *= -1.0
+
+            all_values.append(torch.full((len(rows),), w_val, device=self.device))
+
+        # put everything together
+        total_src = torch.cat(all_sources)
+        total_tgt = torch.cat(all_targets)
+        total_val = torch.cat(all_values)
+
+        indices = torch.stack([total_src, total_tgt])
+
+        self.weights = torch.sparse_coo_tensor(
+            indices, total_val, (self.N, self.N), device=self.device
+        )
+        print(f"✅ Просторова структура готова. Всього синапсів: {len(total_val)}")
 
     def get_state():
         pass
