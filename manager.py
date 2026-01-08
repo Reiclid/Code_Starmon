@@ -66,7 +66,6 @@ class CortexManager:
         bar_len = 30
         filled_len = int(bar_len * act_pct / 100 * 5) # *5 для масштабу, щоб було видно дрібну активність
         if filled_len > bar_len: filled_len = bar_len
-        bar = "█" * filled_len + "░" * (bar_len - filled_len)
 
         hormones = self.brain.hormones
         def draw_h_bar(val):

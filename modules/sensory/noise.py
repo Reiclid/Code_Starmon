@@ -15,6 +15,6 @@ class NoiseGenerator(BaseModule):
         noise = torch.rand(self.neuron_count, device=self.device) * self.intensity
 
         # Only 20% neurons get flow
-        mask = (torch.rand(self.neuron_count, device=self.device) > 0.8).float()
+        mask = (torch.rand(self.neuron_count, device=self.device) > 0.6).float()
 
         return noise * mask
